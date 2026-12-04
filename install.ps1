@@ -41,10 +41,24 @@ try {
         Write-Host "Downloading $Asset..."
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile (Join-Path $Tmp $Asset)
     }
-    Get-Process sincra-studio -ErrorAction SilentlyContinue | Stop-Process -Force
-    if (Test-Path $Dest) { Remove-Item -Recurse -Force $Dest }
+    # unpack first, so a failure below never leaves a half-removed app
+    $New = Join-Path $Tmp "app"
+    Expand-Archive -Path (Join-Path $Tmp $Asset) -DestinationPath $New -Force
+    if (-not (Test-Path (Join-Path $New "sincra-studio.exe"))) { throw "invalid package" }
+    # close the app and wait until Windows lets go of its files
+    $running = @(Get-Process sincra-studio -ErrorAction SilentlyContinue)
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    $running | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $Dest | Out-Null
-    Expand-Archive -Path (Join-Path $Tmp $Asset) -DestinationPath $Dest -Force
+    foreach ($try in 1..20) {
+        try {
+            Copy-Item -Path (Join-Path $New "*") -Destination $Dest -Recurse -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($try -eq 20) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
     Get-ChildItem $Dest -Recurse | Unblock-File
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
